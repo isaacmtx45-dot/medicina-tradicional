@@ -152,6 +152,7 @@ async function arrancar() {
   llenarTipos();
   llenarCups();
   llenarMotivos();
+  llenarRegimenes();
   /* Después de llenarlos: la hoja se arma con las opciones que el select ya tiene. */
   vestirDesplegables();
 
@@ -168,6 +169,9 @@ async function arrancar() {
 
   $("fecha").value = (await leerAjuste("ultimaFecha")) || hoy();
   $("tFecha").value = hoy();
+  /* RT3 · (c) de Isaac: el campo dice el régimen que ella escogió la última vez. */
+  $("regimen").value = (await leerAjuste("ultimoRegimen")) || "";
+  $("tRegimen").value = (await leerAjuste("ultimoRegimenViaje")) || "";
 
   llenarTransporte();
   pintarViajes();
@@ -269,7 +273,10 @@ const COLUMNAS_TRANSPORTE = [
      nuevas habria obligado a tocar el lector y a re-probarlo entero. */
   "TIPO ID", "DOCUMENT", "TRANSPORT_DATE", "TRANSPORT_MEDIUM_CODE", "PLATE",
   "ORIGIN_PLACE", "DESTINATION_PLACE", "TOTAL_VALUE", "BENEFICIARY_TYPE_CODE",
-  "BENEFIT_CODE", "SEDE"
+  "BENEFIT_CODE", "SEDE",
+  /* RT3 · el que escoge ella. El lector del programa no lo usa (lo pone la barra de MT),
+     pero así el archivo descargado dice de qué régimen es cada persona. */
+  "REGIMEN"
 ];
 
 const cfgTransporte = () => (catalogo && catalogo.transporte) || {};
@@ -356,6 +363,12 @@ async function agregarViaje() {
     return fallarViaje("Falta decir si es el paciente o un acompañante.", "tBeneficiado");
   }
   if (!$("tMotivo").value) return fallarViaje("Falta el motivo del traslado.", "tMotivo");
+  /* RT3 · obligatorio, igual que en Medicina. */
+  const regimenViaje = $("tRegimen").value;
+  if (!regimenViaje) {
+    return fallarViaje("Falta el régimen del paciente: escoge Subsidiado o Contributivo.",
+                       "tRegimen");
+  }
 
   const viaje = {
     id: Date.now() + "-" + Math.random().toString(16).slice(2, 8),
@@ -370,10 +383,12 @@ async function agregarViaje() {
     valor: valor,
     beneficiado: $("tBeneficiado").value,
     motivo: $("tMotivo").value,
+    regimen: regimenViaje,
     descargado: false,
     cuando: new Date().toISOString()
   };
   await guardarViaje(viaje);
+  await guardarAjuste("ultimoRegimenViaje", regimenViaje);
   viajes.push(viaje);
   pintarViajes();
 
@@ -405,7 +420,8 @@ function pintarViajes() {
     const quien = base && personaDe(v.documento);
     const titulo = document.createElement("span");
     titulo.className = "titulo";
-    titulo.textContent = (quien && quien.n) || ("Documento " + v.documento);
+    titulo.textContent = ((quien && quien.n) || ("Documento " + v.documento)) +
+                         letraDeRegimen(v.regimen);
     const detalle = document.createElement("span");
     detalle.className = "detalle";
     detalle.textContent = v.fecha + " · " + v.origen + " → " + v.destino +
@@ -454,7 +470,8 @@ function csvDeViajes(vs) {
   const lineas = [COLUMNAS_TRANSPORTE.join(",")];
   vs.forEach(v => {
     lineas.push([v.tipo, v.documento, fechaParaElPrograma(v.fecha), v.medio, v.placa,
-                 v.origen, v.destino, v.valor, v.beneficiado, v.motivo, v.sede]
+                 v.origen, v.destino, v.valor, v.beneficiado, v.motivo, v.sede,
+                 v.regimen || ""]
                 .map(escapar).join(","));
   });
   return "﻿" + lineas.join("\r\n") + "\r\n";
@@ -961,6 +978,8 @@ function vestirDesplegables() {
   vestirSelect($("subcodigo"), "Subcódigo");
   vestirSelect($("motivo"), "Código de motivo");
   vestirSelect($("nSexo"), "Sexo");                 /* FJ · paciente nuevo */
+  vestirSelect($("regimen"), "Régimen del paciente");    /* RT3 */
+  vestirSelect($("tRegimen"), "Régimen del paciente");
   /* EA · fase 2 */
   vestirSelect($("tTipo"), "Tipo de documento");
   vestirSelect($("tMedio"), "Medio de transporte");
@@ -1279,6 +1298,24 @@ function llenarSubcodigos() {
   llenarMotivos();
 }
 
+/* 🆕 RT3 (2026-12-10) · Los dos regímenes. El valor es el mismo texto que usa el programa
+   (`cfg.SUBSIDIADO` / `cfg.CONTRIBUTIVO`), así no hay traducción que se pueda desalinear. */
+const REGIMENES = { SUBSIDIADO: "Subsidiado", CONTRIBUTIVO: "Contributivo" };
+
+function llenarRegimenes() {
+  ["regimen", "tRegimen"].forEach(id => {
+    const sel = $(id);
+    sel.innerHTML = "";
+    sel.appendChild(new Option("— escoge —", ""));
+    Object.keys(REGIMENES).forEach(k => sel.appendChild(new Option(REGIMENES[k], k)));
+  });
+}
+
+/* En la tarjeta, la letra: « · S» o « · C». Lo capturado antes de RT3 no lleva nada. */
+function letraDeRegimen(regimen) {
+  return regimen ? " · " + String(regimen).charAt(0) : "";
+}
+
 /* DJ · El motivo sale del SUBCODIGO, y con eso el error que hoy bloquea abril
    (`motivo_de_otro_subcodigo`) no se puede cometer: solo se ofrecen los que caben.
    Medido: 29 de los 51 subcodigos admiten uno solo, y ahi se escoge solo. */
@@ -1359,17 +1396,14 @@ function pintarQuienEs(idDoc, idCaja, idTipo) {
   caja.classList.add("hallado");
   const enOtraSede = sede && p.d && p.d !== sede
     ? " · <b>en la base figura en " + p.d + "</b>" : "";
-  /* 🔴 RG-T (2026-11-18) · Si la base lo da CONTRIBUTIVO, se dice en grande al escogerlo: en
-     octubre de Dibulla entraron dos contributivos a la hoja del subsidiado y nada lo avisó.
-     Es AVISO: se puede capturar igual (Isaac lo aprobó así); ella decide en qué hoja va. */
-  const contributivo = p.r === "C"
-    ? "<span class=\"regimen-otro\">CONTRIBUTIVO — en la base de Dusakawi es del régimen " +
-      "contributivo: va en la hoja del contributivo, no en la del subsidiado.</span>"
-    : "";
+  /* 🔴 RT3 (2026-12-10) · SUPERA el aviso «CONTRIBUTIVO» de RG-T (18/11), que salía de la
+     base: el régimen lo escoge ella en su propio campo, y la base está desactualizada —
+     Isaac: «no creo que la b tenga necesidad»—. Un aviso sacado de un dato viejo
+     contradiría lo que ella sabe. */
   caja.innerHTML = "<strong>" + p.n + "</strong>" +
     "<span class=\"detalle\">" + (p.t || "?") + " · nació " + (p.f || "?") +
     " · " + (p.s || "?") + enOtraSede +
-    (p.nuevo ? " · <b>paciente nuevo (lo escribiste tú)</b>" : "") + "</span>" + contributivo;
+    (p.nuevo ? " · <b>paciente nuevo (lo escribiste tú)</b>" : "") + "</span>";
 
   /* El tipo de la base se PROPONE, no se impone: manda el que ella escriba, porque la
      base dice el de HOY y la atencion puede ser de hace meses (DH). */
@@ -1428,6 +1462,12 @@ async function agregar() {
                   "motivo");
   }
 
+  /* 🔴 RT3 · El régimen es OBLIGATORIO y lo escoge ella: con él el programa sabe si la
+     atención va en la matriz del subsidiado o en la del contributivo. */
+  const regimen = $("regimen").value;
+  if (!regimen) return fallar("Falta el régimen del paciente: escoge Subsidiado o Contributivo.",
+                              "regimen");
+
   let p = personaDe(doc);
   /* 🔴 FJ · Sin la persona en la base (ni entre los nuevos), sus datos son OBLIGATORIOS:
      decisión suya del 2026-09-16 —«que Anyi también tenga que escribir eso»—. */
@@ -1471,12 +1511,14 @@ async function agregar() {
     cups: cups,
     subcodigo: sub,
     motivo: motivo,
+    regimen: regimen,
     descargado: false
   };
 
   await guardarRegistro(registro);
   registros.unshift(registro);
   await guardarAjuste("ultimaFecha", fechaISO);
+  await guardarAjuste("ultimoRegimen", regimen);
 
   /* El documento y la fecha se CONSERVAN; lo que se limpia es el codigo. Lo normal es
      que la misma persona lleve dos servicios del mismo dia. */
@@ -1526,7 +1568,7 @@ function pintarLista() {
     datos.className = "datos";
     const t = document.createElement("span");
     t.className = "titulo";
-    t.textContent = (r.nombre || r.documento) + " · " + r.subcodigo;
+    t.textContent = (r.nombre || r.documento) + " · " + r.subcodigo + letraDeRegimen(r.regimen);
     const d = document.createElement("span");
     d.className = "detalle";
     d.textContent = [r.tipo + " " + r.documento, r.fecha,
@@ -1579,7 +1621,9 @@ async function quitarUno(r) {
 const COLUMNAS = ["tipo documento", "documento", "fecha", "subcodigo",
                   "codigo motivo", "sede",
                   /* FJ · solo se llenan en los pacientes nuevos */
-                  "nombre", "fecha nacimiento", "sexo"];
+                  "nombre", "fecha nacimiento", "sexo",
+                  /* RT3 · el que escogió ella; al final, para no correr las demás */
+                  "regimen"];
 
 function csvDeRegistros(rs) {
   const escapar = v => {
@@ -1589,7 +1633,7 @@ function csvDeRegistros(rs) {
   const lineas = [COLUMNAS.join(",")];
   rs.forEach(r => {
     lineas.push([r.tipo, r.documento, r.fecha, r.subcodigo, r.motivo, r.sede,
-                 r.nuevo ? r.nombre : "", r.nacimiento || "", r.sexo || ""]
+                 r.nuevo ? r.nombre : "", r.nacimiento || "", r.sexo || "", r.regimen || ""]
                 .map(escapar).join(","));
   });
   /* CRLF y BOM para que Excel lo abra bien de un doble clic. */
@@ -1749,7 +1793,8 @@ async function mandarPendientes(silencioso) {
       id: r.id, tipo: r.tipo, documento: r.documento, fecha: r.fecha,
       subcodigo: r.subcodigo, motivo: r.motivo, sede: r.sede,
       nombre: r.nombre, creado: r.creado,
-      nacimiento: r.nacimiento || "", sexo: r.sexo || "", nuevo: !!r.nuevo
+      nacimiento: r.nacimiento || "", sexo: r.sexo || "", nuevo: !!r.nuevo,
+      regimen: r.regimen || ""
     }));
     /* EA · fase 4 · Los dos modulos en el MISMO envio: es lo que el vio en el programa
        de Enrique —«Sincroniza globalmente todo lo pendiente de todos los modulos»— y
@@ -1758,7 +1803,7 @@ async function mandarPendientes(silencioso) {
       id: v.id, tipo: v.tipo, documento: v.documento, fecha: v.fecha,
       medio: v.medio, placa: v.placa, origen: v.origen, destino: v.destino,
       valor: v.valor, beneficiado: v.beneficiado, motivo: v.motivo,
-      sede: v.sede, creado: v.cuando
+      sede: v.sede, creado: v.cuando, regimen: v.regimen || ""
     }));
     const respuesta = await hablarConElDrive(
       { registros: carga, viajes: cargaViajes,
