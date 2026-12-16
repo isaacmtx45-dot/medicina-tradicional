@@ -17,7 +17,7 @@
    archivos (DX, 2026-09-11): cualquier cambio de la app cambia el nombre de la caché
    y el teléfono cambia de versión entera. Aquí se deja «dev» a propósito: servida
    por wifi no hay service worker, y lo que se sube siempre va sellado. */
-const VERSION = "mt-tablet-a4fdb7a5ef";
+const VERSION = "mt-tablet-d3e229a0f2";
 const ARCHIVOS = [
   "./",
   "./index.html",

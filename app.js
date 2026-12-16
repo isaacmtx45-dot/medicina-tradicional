@@ -220,7 +220,7 @@ async function arrancar() {
    ⚠️ La PRIMERA vez que se instala no hay controlador previo: eso no es una actualización y
    no se recarga (sería recargar en el primer arranque sin motivo). */
 function hayAlgoAMedias() {
-  const escrito = ["documento", "nNombre", "tDocumento"]  // lo que se escribe POR PERSONA: el viaje (origen, destino, valor, placa) se queda puesto a propósito
+  const escrito = ["documento", "nNombre", "tDocumento", "tNombre"]  // lo que se escribe POR PERSONA: el viaje (origen, destino, valor, placa) se queda puesto a propósito
     .some(id => { const el = $(id); return el && el.value && el.value.trim() !== ""; });
   const abierto = !!document.querySelector("dialog[open], .ventana-fondo, .hoja-fondo");
   return escrito || abierto;
@@ -276,7 +276,11 @@ const COLUMNAS_TRANSPORTE = [
   "BENEFIT_CODE", "SEDE",
   /* RT3 · el que escoge ella. El lector del programa no lo usa (lo pone la barra de MT),
      pero así el archivo descargado dice de qué régimen es cada persona. */
-  "REGIMEN"
+  "REGIMEN",
+  /* 🆕 TQ-4 (2026-12-16) · Solo se llenan si quien viaja NO está en la base. Son nombres
+     que el lector del programa YA conoce (`_COL_BENEFICIARIO`), al final para no correr las
+     demás. A quien sí está en la base el programa lo completa solo (TQ-3). */
+  "NOMBRE COMPLETO", "FEC. NACIMIENTO", "SEXO"
 ];
 
 const cfgTransporte = () => (catalogo && catalogo.transporte) || {};
@@ -304,6 +308,14 @@ function llenarTransporte() {
   const motivos = (sub && cups.subcodigos[sub].motivos) || {};
   poner($("tMotivo"), Object.keys(motivos).sort(ordenNumerico), motivos);
   $("tMotivo").dataset.subcodigo = sub || "";
+  /* 🔴 TQ-7 (2026-12-16) · El motivo y el tipo de beneficiado arrancan VACÍOS y hay que
+     escogerlos, como el régimen. Antes arrancaban en el primero —«1 · Traslado gestante» y
+     «1 · Paciente»—, y en octubre de Dibulla dos viajes quedaron con motivo 1 sin que se
+     viera que se escogió. Él: «que sea obligatorio subir cada información». */
+  ["tMotivo", "tBeneficiado"].forEach(id => {
+    $(id).insertBefore(new Option("— escoge —", ""), $(id).firstChild);
+    $(id).value = "";
+  });
   ajustarPlaca();
 }
 
@@ -370,11 +382,40 @@ async function agregarViaje() {
                        "tRegimen");
   }
 
+  /* 🔴 TQ-4 (2026-12-16) · Quien viaja y NO está en la base: sus datos son OBLIGATORIOS,
+     igual que el paciente nuevo de Medicina (FJ). Solo con una base cargada: sin base
+     todos parecerían nuevos. */
+  let p = personaDe(doc);
+  const hayBase = !!(base && base.personas);
+  const esNuevo = hayBase && (!p || !!p.nuevo);
+  if (!p && hayBase) {
+    const nombre = $("tNombre").value.trim().replace(/\s+/g, " ").toUpperCase();
+    const nacimientoISO = $("tNacimiento").value;
+    const sexo = $("tSexo").value;
+    if (nombre.split(" ").length < 2)
+      return fallarViaje("No está en la base: escribe su nombre completo (nombres y apellidos).",
+                         "tNombre");
+    if (nombre.includes(SEPARADOR_DEL_TXT)) return fallarViaje(avisoSeparador("el nombre"), "tNombre");
+    if (!nacimientoISO) return fallarViaje("Falta su fecha de nacimiento.", "tNacimiento");
+    if (nacimientoISO > $("tFecha").value)
+      return fallarViaje("La fecha de nacimiento no puede ser posterior al viaje.", "tNacimiento");
+    if (!sexo) return fallarViaje("Falta su sexo.", "tSexo");
+    p = { t: $("tTipo").value, n: nombre, f: fechaParaElPrograma(nacimientoISO), s: sexo,
+          d: sede, nuevo: true, creado: new Date().toISOString() };
+    nuevos[doc] = p;
+    await guardarAjuste("pacientesNuevos", nuevos);
+    $("tNombre").value = ""; $("tNacimiento").value = ""; $("tSexo").value = "";
+  }
+
   const viaje = {
     id: Date.now() + "-" + Math.random().toString(16).slice(2, 8),
     sede: sede,
     tipo: $("tTipo").value,
     documento: doc,
+    /* TQ-4 · lo que ella escribió de quien no está en la base viaja con el viaje. */
+    nombre: esNuevo ? (p.n || "") : "",
+    nacimiento: esNuevo ? (p.f || "") : "",
+    sexo: esNuevo ? (p.s || "") : "",
     fecha: $("tFecha").value,
     medio: $("tMedio").value,
     placa: placa,
@@ -406,6 +447,29 @@ async function agregarViaje() {
      viajes: el transporte solo salía al reabrir la app o al tocar Sincronizar. */
   mandarPendientes(true);
   return true;
+}
+
+/* 🔴 TQ-5 (2026-12-16) · Sugerir lo ya escrito: en octubre la misma camioneta salió como
+   «MCN006» y «MCNOO6», y el mismo destino como «SALAMAKA» y «SALAMANKA». Con la lista a la
+   vista se escoge en vez de volver a teclear. Solo sugiere: se puede escribir otra cosa. */
+function sugerirEscritos() {
+  const campos = { tPlaca: "placa", tOrigen: "origen", tDestino: "destino" };
+  for (const [id, clave] of Object.entries(campos)) {
+    const lista = $(id + "Escritos");
+    if (!lista) continue;
+    const vistos = new Set();
+    viajes.forEach(v => {
+      const valor = String(v[clave] || "").trim();
+      /* El destino y el origen salen de la misma lista: es el mismo puñado de lugares. */
+      if (valor && valor !== (cfgTransporte().placa_no_aplica || "NA")) vistos.add(valor);
+      if (clave !== "placa") {
+        const otro = String(v[clave === "origen" ? "destino" : "origen"] || "").trim();
+        if (otro) vistos.add(otro);
+      }
+    });
+    lista.innerHTML = "";
+    [...vistos].sort().forEach(valor => lista.appendChild(new Option(valor, valor)));
+  }
 }
 
 function pintarViajes() {
@@ -471,7 +535,7 @@ function csvDeViajes(vs) {
   vs.forEach(v => {
     lineas.push([v.tipo, v.documento, fechaParaElPrograma(v.fecha), v.medio, v.placa,
                  v.origen, v.destino, v.valor, v.beneficiado, v.motivo, v.sede,
-                 v.regimen || ""]
+                 v.regimen || "", v.nombre || "", v.nacimiento || "", v.sexo || ""]
                 .map(escapar).join(","));
   });
   return "﻿" + lineas.join("\r\n") + "\r\n";
@@ -986,7 +1050,8 @@ function vestirDesplegables() {
   vestirSelect($("tBeneficiado"), "Tipo de beneficiado");
   vestirSelect($("tMotivo"), "Motivo del traslado");
   /* FJ-4 · las fechas, en día/mes/año */
-  ["fecha", "tFecha", "nNacimiento"].forEach(vestirFecha);
+  ["fecha", "tFecha", "nNacimiento", "tNacimiento"].forEach(vestirFecha);
+  vestirSelect($("tSexo"), "Sexo");                 /* TQ-4 · quien viaja y no está en la base */
 }
 
 /* 🔴 FJ-4 · El campo de fecha del sistema se pinta con el formato del IDIOMA DEL TELÉFONO: en
@@ -1369,8 +1434,11 @@ function pintarQuienEs(idDoc, idCaja, idTipo) {
   const caja = $(idCaja);
   const doc = limpiarDocumento($(idDoc).value);
   caja.className = "quien";
-  /* FJ · El bloque del paciente nuevo es solo de la captura de medicina. */
-  const bloqueNuevo = idCaja === "quienEs" ? $("pacienteNuevo") : null;
+  /* FJ · El bloque del paciente nuevo. TQ-4 (2026-12-16): también en transporte, porque
+     quien viaja va en el plano con nombre, nacimiento y sexo, y la app solo mandaba el
+     documento. */
+  const bloqueNuevo = idCaja === "quienEs" ? $("pacienteNuevo")
+                    : idCaja === "tQuienEs" ? $("tPacienteNuevo") : null;
   if (bloqueNuevo) bloqueNuevo.hidden = true;
 
   if (!doc) {
@@ -1803,7 +1871,9 @@ async function mandarPendientes(silencioso) {
       id: v.id, tipo: v.tipo, documento: v.documento, fecha: v.fecha,
       medio: v.medio, placa: v.placa, origen: v.origen, destino: v.destino,
       valor: v.valor, beneficiado: v.beneficiado, motivo: v.motivo,
-      sede: v.sede, creado: v.cuando, regimen: v.regimen || ""
+      sede: v.sede, creado: v.cuando, regimen: v.regimen || "",
+      /* TQ-4 · solo de quien no estaba en la base; si no, van vacíos y los pone el programa. */
+      nombre: v.nombre || "", nacimiento: v.nacimiento || "", sexo: v.sexo || ""
     }));
     const respuesta = await hablarConElDrive(
       { registros: carga, viajes: cargaViajes,
@@ -2217,8 +2287,13 @@ function conectar() {
   $("tMedio").addEventListener("change", ajustarPlaca);
   $("tAgregar").addEventListener("click", agregarViaje);
   $("tDescargar").addEventListener("click", descargarViajes);
-  $("tDocumento").addEventListener("keydown",
-    e => { if (e.key === "Enter") $("tFecha").focus(); });
+  /* TQ-4 · como en Medicina: con el viajero nuevo a la vista, Enter lleva a sus datos. */
+  $("tDocumento").addEventListener("keydown", e => {
+    if (e.key !== "Enter") return;
+    (!$("tPacienteNuevo").hidden ? $("tNombre") : $("tFecha")).focus();
+  });
+  $("tNombre").addEventListener("keydown", e => { if (e.key === "Enter") $("tNacimiento").focus(); });
+  ["tPlaca", "tOrigen", "tDestino"].forEach(id => $(id).addEventListener("focus", sugerirEscritos));
   $("irSincronizar").addEventListener("click", sincronizarTodo);
   $("irBase").addEventListener("click", irActualizarBase);
   /* EB · el mismo cuadro de «Más…», alcanzable sin entrar a ningún módulo */

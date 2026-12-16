@@ -332,6 +332,32 @@
   </div>
   <div id="tQuienEs" class="quien vacio">Escribe el documento para ver de quién es.</div>
 
+  <!-- 🆕 TQ-4 (2026-12-16) · Lo mismo que el paciente nuevo de Medicina (FJ): si quien viaja
+       NO está en la base, sus datos se escriben aquí. Antes el transporte no los pedía y esa
+       persona llegaba al programa sin nombre, nacimiento ni sexo, sin forma de completarla. -->
+  <div id="tPacienteNuevo" class="paciente-nuevo" hidden>
+    <p class="aviso">No está en la base: escribe sus datos. Se guardan para la próxima vez.</p>
+    <div class="campo">
+      <label for="tNombre">Nombre completo</label>
+      <input id="tNombre" autocomplete="off" autocapitalize="characters" enterkeyhint="next"
+             placeholder="nombres y apellidos">
+    </div>
+    <div class="fila">
+      <div class="campo">
+        <label for="tNacimiento">Fecha de nacimiento</label>
+        <input id="tNacimiento" type="date">
+      </div>
+      <div class="campo estrecho">
+        <label for="tSexo">Sexo</label>
+        <select id="tSexo">
+          <option value="">—</option>
+          <option value="F">F · Femenino</option>
+          <option value="M">M · Masculino</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
   <!-- 🆕 RT3 · el régimen de la persona que viaja, igual que en Medicina. -->
   <div class="campo">
     <label for="tRegimen">Régimen del paciente</label>
@@ -358,18 +384,22 @@
       <!-- La placa solo es una placa cuando el medio es vehiculo; si no, va `NA` y la
            app lo pone sola. Esta comprobado en los planos que ya acepto Dusakawi. -->
       <label for="tPlaca">Placa</label>
-      <input id="tPlaca" autocomplete="off" placeholder="placa del vehículo">
+      <input id="tPlaca" autocomplete="off" placeholder="placa del vehículo" list="tPlacaEscritos">
+      <!-- TQ-5 · lo ya escrito en otros viajes, para no teclear la misma placa distinta -->
+      <datalist id="tPlacaEscritos"></datalist>
     </div>
   </div>
 
   <div class="fila">
     <div class="campo">
       <label for="tOrigen">Lugar de origen</label>
-      <input id="tOrigen" autocomplete="off" placeholder="de dónde salió">
+      <input id="tOrigen" autocomplete="off" placeholder="de dónde salió" list="tOrigenEscritos">
+      <datalist id="tOrigenEscritos"></datalist>
     </div>
     <div class="campo">
       <label for="tDestino">Lugar de destino</label>
-      <input id="tDestino" autocomplete="off" placeholder="a dónde llegó">
+      <input id="tDestino" autocomplete="off" placeholder="a dónde llegó" list="tDestinoEscritos">
+      <datalist id="tDestinoEscritos"></datalist>
     </div>
   </div>
 
